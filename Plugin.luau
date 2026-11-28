@@ -1,4 +1,4 @@
--- RoStation Developer Toolkit v0.5.0
+-- RoStation Developer Toolkit v0.6.0
 -- Install as a local Roblox Studio plugin, not a runtime game script.
 local Selection = game:GetService("Selection")
 local History = game:GetService("ChangeHistoryService")
@@ -30,7 +30,7 @@ local function label(text, height, size, color)
     return append("TextLabel", {Size=UDim2.new(1,-5,0,height), BackgroundTransparency=1, Text=text, TextColor3=color or fg, TextSize=size, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true})
 end
 label("ROSTATION / TOOLKIT", 32, 21)
-label("v0.5.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
+label("v0.6.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
 local status = label("Select objects in Explorer to begin.", 40, 13)
 local output
 local lastReport = "Reports appear here."
@@ -431,6 +431,164 @@ button("Inspect part configuration",function()
     end
     table.sort(rows)
     report(("Parts: %d | Unanchored: %d | Non-colliding: %d\nConfiguration inventory only; these settings may be intentional.\n\n"):format(parts,unanchored,noncolliding)..table.concat(rows,"\n"))
+end)
+label("MESH / MAP / ANIMATION",28,15)
+local Http = game:GetService("HttpService")
+local ServerStorage = game:GetService("ServerStorage")
+local function mapSnapshot()
+    local data = {schema="rostation.map.v1",counts={instances=0,parts=0,meshParts=0,specialMeshes=0,unanchored=0,collidable=0,shadowParts=0,lights=0,emitters=0,particleRate=0,animations=0},meshes={},examples={}}
+    local ids = {}
+    local c = data.counts
+    for _, obj in ipairs(targets()) do
+        c.instances += 1
+        if obj:IsA("BasePart") then
+            c.parts += 1
+            if not obj.Anchored then c.unanchored += 1 end
+            if obj.CanCollide then c.collidable += 1 end
+            if obj.CastShadow then c.shadowParts += 1 end
+        end
+        local meshId
+        if obj:IsA("MeshPart") then c.meshParts += 1; meshId = obj.MeshId
+        elseif obj:IsA("SpecialMesh") then c.specialMeshes += 1; meshId = obj.MeshId end
+        if meshId and meshId ~= "" then
+            ids[meshId] = (ids[meshId] or 0) + 1
+        end
+        if obj:IsA("Light") and obj.Enabled then c.lights += 1 end
+        if obj:IsA("ParticleEmitter") and obj.Enabled then
+            c.emitters += 1
+            c.particleRate += obj.Rate
+        end
+        if obj:IsA("Animation") then c.animations += 1 end
+    end
+    for id, count in pairs(ids) do table.insert(data.meshes,{id=id,count=count}) end
+    table.sort(data.meshes,function(a,b) if a.count == b.count then return a.id < b.id end; return a.count > b.count end)
+    c.uniqueMeshReferences = #data.meshes
+    while #data.meshes > 100 do table.remove(data.meshes) end
+    data.meshListTruncated = c.uniqueMeshReferences > #data.meshes
+    return data
+end
+button("Mesh and map statistics",function()
+    local data = mapSnapshot()
+    local lines = {}
+    for name,value in pairs(data.counts) do table.insert(lines,name..": "..tostring(value)) end
+    table.sort(lines)
+    table.insert(lines,"")
+    table.insert(lines,"Most repeated mesh reference values:")
+    for i = 1, math.min(20,#data.meshes) do
+        local item = data.meshes[i]
+        table.insert(lines,("%d | %s"):format(item.count,item.id))
+    end
+    report(table.concat(lines,"\n").."\n\nInventory only. No triangle, FPS, memory or draw-call measurement.")
+end)
+button("Export map audit JSON",function()
+    local encoded = Http:JSONEncode(mapSnapshot())
+    if #encoded > 47000 then error("Select a smaller scope for JSON export.",0) end
+    report(encoded)
+end)
+button("Animation inventory",function()
+    local rows, ids, missing, sequences = {}, {}, 0, 0
+    for _, obj in ipairs(targets()) do
+        if obj:IsA("Animation") then
+            local id = obj.AnimationId
+            if id == "" then missing += 1 else ids[id] = (ids[id] or 0) + 1 end
+            table.insert(rows,obj:GetFullName().." | "..(id == "" and "[empty]" or id))
+        elseif obj:IsA("KeyframeSequence") then
+            sequences += 1
+            local duration = 0
+            local frames = obj:GetKeyframes()
+            for _, frame in ipairs(frames) do duration = math.max(duration,frame.Time) end
+            table.insert(rows,("%s | %d frames | %.3fs | Loop=%s"):format(obj:GetFullName(),#frames,duration,tostring(obj.Loop)))
+        end
+    end
+    local unique = 0
+    for _ in pairs(ids) do unique += 1 end
+    table.sort(rows)
+    report(("Animation objects: %d | Unique IDs: %d | Empty IDs: %d | Sequences: %d\n\n"):format(#rows-sequences,unique,missing,sequences)..table.concat(rows,"\n"))
+end)
+local function rigTree()
+    local selected = Selection:Get()
+    if #selected ~= 1 or not selected[1]:IsA("Model") then error("Select one Motor6D rig Model.",0) end
+    local rig = selected[1]
+    local rootPart = rig:FindFirstChild("HumanoidRootPart")
+    if not rootPart or not rootPart:IsA("BasePart") then error("Rig needs HumanoidRootPart.",0) end
+    local edges, incoming, names, nodes = {}, {}, {}, {}
+    for _, motor in ipairs(rig:GetDescendants()) do
+        if motor:IsA("Motor6D") then
+            local a,b = motor.Part0,motor.Part1
+            if a and b and a:IsDescendantOf(rig) and b:IsDescendantOf(rig) then
+                if incoming[b] or b == rootPart then error("Unsupported multiple-parent or cyclic rig.",0) end
+                incoming[b] = true
+                edges[a] = edges[a] or {}
+                table.insert(edges[a],b)
+            end
+        end
+    end
+    local function visit(part,parent)
+        if names[part.Name] then error("Rig part names must be unique.",0) end
+        names[part.Name] = true
+        table.insert(nodes,{name=part.Name,parent=parent})
+        if #nodes > 64 then error("Rig exceeds 64 connected parts.",0) end
+        for _, child in ipairs(edges[part] or {}) do visit(child,part.Name) end
+    end
+    visit(rootPart,"")
+    if #nodes < 2 then error("No connected Motor6D joints found.",0) end
+    for part in pairs(incoming) do if not names[part.Name] then error("Disconnected Motor6D tree.",0) end end
+    return nodes
+end
+button("Export selected rig JSON",function()
+    report(Http:JSONEncode({schema="rostation.rig.v1",nodes=rigTree()}))
+end)
+label("AI keyframe JSON / import",28,13)
+local animationInput = append("TextBox",{Size=UDim2.new(1,-5,0,130),BackgroundColor3=panel,TextColor3=fg,TextSize=13,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,PlaceholderText="Paste rostation.animation.v1 JSON here...",Text=""})
+make("UICorner",animationInput,{CornerRadius=UDim.new(0,7)})
+button("Import keyframe sequence to ServerStorage",function()
+    if RunService:IsRunning() then error("Stop play testing before importing.",0) end
+    if #animationInput.Text > 1500000 then error("Animation JSON exceeds size limit.",0) end
+    local data = Http:JSONDecode(animationInput.Text)
+    if type(data) ~= "table" or data.schema ~= "rostation.animation.v1" or type(data.frames) ~= "table" then error("Invalid animation schema.",0) end
+    if #data.frames < 2 or #data.frames > 240 then error("Use 2-240 frames.",0) end
+    if type(data.name) ~= "string" or #data.name < 1 or #data.name > 80 or type(data.loop) ~= "boolean" then error("Invalid animation name or loop.",0) end
+    local nodes = rigTree()
+    local allowed = {}
+    for _, node in ipairs(nodes) do if node.parent ~= "" then allowed[node.name] = true end end
+    local previous = -1
+    local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+    for i, frame in ipairs(data.frames) do
+        if type(frame) ~= "table" or not finite(frame.time) or frame.time < 0 or frame.time > 30 or frame.time <= previous or (i == 1 and frame.time ~= 0) or type(frame.rotations) ~= "table" then error("Invalid frame time or rotations.",0) end
+        previous = frame.time
+        for name, angles in pairs(frame.rotations) do
+            if not allowed[name] or type(angles) ~= "table" or #angles ~= 3 then error("Unknown joint or invalid rotation: "..tostring(name),0) end
+            for _, angle in ipairs(angles) do if not finite(angle) or math.abs(angle) > 180 then error("Rotation must be finite and within +/-180 degrees.",0) end end
+        end
+    end
+    local sequence = Instance.new("KeyframeSequence")
+    local recording
+    local ok, err = pcall(function()
+        sequence.Name = "RoStation_"..data.name
+        sequence.Loop = data.loop
+        sequence.Priority = Enum.AnimationPriority.Action
+        for _, frame in ipairs(data.frames) do
+            local key = Instance.new("Keyframe")
+            key.Time = frame.time
+            key.Parent = sequence
+            local poses = {}
+            for _, node in ipairs(nodes) do
+                local pose = Instance.new("Pose")
+                pose.Name = node.name
+                local angles = frame.rotations[node.name] or {0,0,0}
+                pose.CFrame = CFrame.Angles(math.rad(angles[1]),math.rad(angles[2]),math.rad(angles[3]))
+                pose.EasingStyle = Enum.PoseEasingStyle.Linear
+                pose.Parent = node.parent == "" and key or poses[node.parent]
+                poses[node.name] = pose
+            end
+        end
+        recording = History:TryBeginRecording("RoStationAnimationImport","RoStation animation import")
+        if not recording then error("Unable to begin undo recording.",0) end
+        sequence.Parent = ServerStorage
+    end)
+    if recording then History:FinishRecording(recording,ok and Enum.FinishRecordingOperation.Commit or Enum.FinishRecordingOperation.Cancel) end
+    if not ok then sequence:Destroy(); error(err,0) end
+    report(("Created %s | %d frames. Review in Studio; no asset published. Undo with Ctrl+Z."):format(sequence.Name,#data.frames))
 end)
 button("Clear report", function() clearRename(); report("Reports appear here.") end)
 label("REPORT  /  Select text to copy",26,13)

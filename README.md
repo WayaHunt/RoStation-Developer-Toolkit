@@ -2,7 +2,7 @@
 
 A small, local-only Roblox Studio plugin for inspecting selected objects and aligning UI elements. No API key, HTTP requests, or paid service is required.
 
-## Features (v0.4.0)
+## Features (v0.5.0)
 - Scan asset references (images, meshes, textures, sounds, animations, and effects), with repeated-reference counts.
 - Find and select objects using an asset ID or exact reference URL within the selected scope.
 - Audit script line counts and simple review markers without modifying source.
@@ -14,6 +14,21 @@ A small, local-only Roblox Studio plugin for inspecting selected objects and ali
 - Inventory RemoteEvent, RemoteFunction, and UnreliableRemoteEvent instances.
 - Distribute three or more sibling GUI objects with equal horizontal or vertical gaps, with undo support.
 - Filter and clear local reports; very long reports are truncated.
+
+## New in v0.5.0
+
+- Object search: select a scope, enter a case-insensitive name substring and/or exact class name, and select matching objects. No matches leaves the selection unchanged.
+- Batch rename: select only the objects to rename, enter a prefix and/or suffix, preview, then apply. Changing the selection or rename inputs invalidates the preview; hierarchy changes and sibling-name collisions are checked again before applying. Undo with Ctrl+Z.
+- Part configuration inspection: list selected-scope BaseParts that are unanchored or non-colliding. These may be intentional.
+
+Batch rename does not update name-based script references. Test on a disposable copy first. Service roots and detached objects are excluded; names exceeding 100 bytes are rejected.
+
+### Additional manual smoke tests (pending)
+- Search a folder for a partial object name, an exact class, both conditions, and a missing name.
+- Preview a prefix/suffix rename; verify no changes occur until Apply. Apply, then undo.
+- Change the selection or input after preview and confirm Apply is rejected. Test a sibling-name collision before and after preview.
+- Inspect anchored and unanchored parts with different collision settings and confirm the counts.
+- Run the earlier smoke tests to check regressions.
 
 ## Install from source
 1. Open Roblox Studio in edit mode.

@@ -1,4 +1,4 @@
--- RoStation Developer Toolkit v0.6.0
+-- RoStation Developer Toolkit v0.6.5
 -- Install as a local Roblox Studio plugin, not a runtime game script.
 local Selection = game:GetService("Selection")
 local History = game:GetService("ChangeHistoryService")
@@ -30,7 +30,7 @@ local function label(text, height, size, color)
     return append("TextLabel", {Size=UDim2.new(1,-5,0,height), BackgroundTransparency=1, Text=text, TextColor3=color or fg, TextSize=size, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true})
 end
 label("ROSTATION / TOOLKIT", 32, 21)
-label("v0.6.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
+label("v0.6.5  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
 local status = label("Select objects in Explorer to begin.", 40, 13)
 local output
 local lastReport = "Reports appear here."
@@ -523,7 +523,7 @@ local function rigTree()
             local a,b = motor.Part0,motor.Part1
             if a and b and a:IsDescendantOf(rig) and b:IsDescendantOf(rig) then
                 if incoming[b] or b == rootPart then error("Unsupported multiple-parent or cyclic rig.",0) end
-                incoming[b] = true
+                incoming[b] = motor
                 edges[a] = edges[a] or {}
                 table.insert(edges[a],b)
             end
@@ -533,7 +533,14 @@ local function rigTree()
         if visited[part] or names[part.Name] then error("Rig tree must be acyclic with unique part names.",0) end
         visited[part] = true
         names[part.Name] = true
-        table.insert(nodes,{name=part.Name,parent=parent})
+        local node = {name=part.Name,parent=parent,size={part.Size.X,part.Size.Y,part.Size.Z}}
+        local motor = incoming[part]
+        if motor then
+            node.motor = motor.Name
+            node.c0 = {motor.C0:GetComponents()}
+            node.c1 = {motor.C1:GetComponents()}
+        end
+        table.insert(nodes,node)
         if #nodes > 64 then error("Rig exceeds 64 connected parts.",0) end
         for _, child in ipairs(edges[part] or {}) do visit(child,part.Name) end
     end
@@ -543,29 +550,49 @@ local function rigTree()
     return nodes
 end
 button("Export selected rig JSON",function()
-    report(Http:JSONEncode({schema="rostation.rig.v1",nodes=rigTree()}))
+    local encoded = Http:JSONEncode({schema="rostation.rig.v1",nodes=rigTree()})
+    if #encoded > 47000 then error("Rig export too large; use a smaller supported rig.",0) end
+    report(encoded)
 end)
 label("AI keyframe JSON / import",28,13)
-local animationInput = append("TextBox",{Size=UDim2.new(1,-5,0,130),BackgroundColor3=panel,TextColor3=fg,TextSize=13,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,PlaceholderText="Paste rostation.animation.v1 JSON here...",Text=""})
+local animationInput = append("TextBox",{Size=UDim2.new(1,-5,0,130),BackgroundColor3=panel,TextColor3=fg,TextSize=13,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,PlaceholderText="Paste rostation.animation.v1 or v2 JSON here...",Text=""})
 make("UICorner",animationInput,{CornerRadius=UDim.new(0,7)})
 button("Import keyframe sequence to ServerStorage",function()
     if RunService:IsRunning() then error("Stop play testing before importing.",0) end
     if #animationInput.Text > 1500000 then error("Animation JSON exceeds size limit.",0) end
     local data = Http:JSONDecode(animationInput.Text)
-    if type(data) ~= "table" or data.schema ~= "rostation.animation.v1" or type(data.frames) ~= "table" then error("Invalid animation schema.",0) end
+    if type(data) ~= "table" or (data.schema ~= "rostation.animation.v1" and data.schema ~= "rostation.animation.v2") or type(data.frames) ~= "table" then error("Invalid animation schema.",0) end
     if #data.frames < 2 or #data.frames > 240 then error("Use 2-240 frames.",0) end
     if type(data.name) ~= "string" or #data.name < 1 or #data.name > 80 or type(data.loop) ~= "boolean" then error("Invalid animation name or loop.",0) end
+    local priorities = {Idle=true,Movement=true,Action=true,Action2=true,Action3=true,Action4=true,Core=true}
+    local priority = data.priority or "Action"
+    if not priorities[priority] then error("Invalid animation priority.",0) end
     local nodes = rigTree()
     local allowed = {}
     for _, node in ipairs(nodes) do if node.parent ~= "" then allowed[node.name] = true end end
     local previous = -1
     local function finite(n) return type(n) == "number" and n == n and math.abs(n) < math.huge end
+    local function validateVectors(vectors,limit)
+        if type(vectors) ~= "table" then error("Expected joint vector map.",0) end
+        for name, vector in pairs(vectors) do
+            if not allowed[name] or type(vector) ~= "table" or #vector ~= 3 then error("Unknown joint or invalid vector: "..tostring(name),0) end
+            for axis = 1,3 do
+                if not finite(vector[axis]) or math.abs(vector[axis]) > limit then error("Joint vector outside permitted range.",0) end
+            end
+        end
+    end
+    local markerCount = 0
     for i, frame in ipairs(data.frames) do
         if type(frame) ~= "table" or not finite(frame.time) or frame.time < 0 or frame.time > 30 or frame.time <= previous or (i == 1 and frame.time ~= 0) or type(frame.rotations) ~= "table" then error("Invalid frame time or rotations.",0) end
         previous = frame.time
-        for name, angles in pairs(frame.rotations) do
-            if not allowed[name] or type(angles) ~= "table" or #angles ~= 3 then error("Unknown joint or invalid rotation: "..tostring(name),0) end
-            for _, angle in ipairs(angles) do if not finite(angle) or math.abs(angle) > 180 then error("Rotation must be finite and within +/-180 degrees.",0) end end
+        validateVectors(frame.rotations,180)
+        if frame.translations ~= nil then validateVectors(frame.translations,10) end
+        if frame.markers ~= nil then
+            if type(frame.markers) ~= "table" or #frame.markers > 16 then error("Invalid frame markers.",0) end
+            for _, mark in ipairs(frame.markers) do
+                markerCount += 1
+                if markerCount > 128 or type(mark) ~= "table" or type(mark.name) ~= "string" or #mark.name < 1 or #mark.name > 64 or type(mark.value) ~= "string" or #mark.value > 256 then error("Invalid animation marker.",0) end
+            end
         end
     end
     local sequence = Instance.new("KeyframeSequence")
@@ -573,17 +600,24 @@ button("Import keyframe sequence to ServerStorage",function()
     local ok, err = pcall(function()
         sequence.Name = "RoStation_"..data.name
         sequence.Loop = data.loop
-        sequence.Priority = Enum.AnimationPriority.Action
+        sequence.Priority = Enum.AnimationPriority[priority]
         for _, frame in ipairs(data.frames) do
             local key = Instance.new("Keyframe")
             key.Time = frame.time
             key.Parent = sequence
+            for _, item in ipairs(frame.markers or {}) do
+                local mark = Instance.new("KeyframeMarker")
+                mark.Name = item.name
+                mark.Value = item.value
+                key:AddMarker(mark)
+            end
             local poses = {}
             for _, node in ipairs(nodes) do
                 local pose = Instance.new("Pose")
                 pose.Name = node.name
                 local angles = frame.rotations[node.name] or {0,0,0}
-                pose.CFrame = CFrame.Angles(math.rad(angles[1]),math.rad(angles[2]),math.rad(angles[3]))
+                local shift = (frame.translations or {})[node.name] or {0,0,0}
+                pose.CFrame = CFrame.new(shift[1],shift[2],shift[3]) * CFrame.Angles(math.rad(angles[1]),math.rad(angles[2]),math.rad(angles[3]))
                 pose.EasingStyle = Enum.PoseEasingStyle.Linear
                 pose.Parent = node.parent == "" and key or poses[node.parent]
                 poses[node.name] = pose

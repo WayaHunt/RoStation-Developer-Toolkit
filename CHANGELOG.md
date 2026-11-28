@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.5 - Universal Motion Preview
+
+- Added independent joint tracks and shape-preserving cubic interpolation alongside linear and smoothstep options.
+- Added rig motor metadata, local joint translation, configurable priority and timeline markers.
+- Added generate_motion and motion_design_guide MCP tools.
+- Expanded natural animation skill for game weapon props, melee, locomotion, emotes, interactions and custom motion.
+- Preserved the v1 JSON import and previous map optimization tools.
+- Added compiler unit-test source and usage documentation.
+
+Limitations: no automatic contact solving, IK, root motion, bone rigs, per-limb masking, or live Studio control in the local MCP server. Studio preview, integration and regression test execution are pending.
+
+
 ## v0.6.0 - Mesh, Map & AI Animation Preview
 
 ### Added

@@ -2,6 +2,7 @@
 import math
 from typing import Any
 from mcp.server.fastmcp import FastMCP
+from motion import build_clip
 
 mcp = FastMCP("rostation-toolkit")
 
@@ -122,6 +123,53 @@ def generate_animation(rig: dict[str, Any], name: str, key_poses: list[dict[str,
             rotations[j] = [round(x+(y-x)*w,5) for x,y in zip(a,b)]
         frames.append({"time": t, "rotations": rotations})
     return {"schema": "rostation.animation.v1", "name": name, "loop": loop, "frames": frames}
+
+
+@mcp.tool()
+def generate_motion(rig: dict[str, Any], name: str, duration: float,
+                    tracks: dict[str, list[dict[str, Any]]],
+                    markers: list[dict[str, Any]] | None = None,
+                    fps: int = 30, loop: bool = False,
+                    priority: str = "Action", interpolation: str = "cubic") -> dict[str, Any]:
+    """Generate game animation from independent rig-specific joint tracks.
+    Use for any motion category: locomotion, fictional game combat, emotes,
+    prop interactions, or custom actions. Each track starts at 0 and ends at
+    duration. Keys have time, rotation (XYZ degrees) and/or translation
+    (local studs). Markers have time, name and optional string value.
+    Preserve authored contact times, use staggered joints and review the
+    actual rig. No live Studio editing or physical contact solver.
+    """
+    return build_clip(_rig_names(rig), name, duration, tracks, markers, fps,
+                      loop, priority, interpolation)
+
+
+@mcp.tool()
+def motion_design_guide(category: str = "custom") -> dict[str, Any]:
+    """Suggest animation-only design and preview checks for a game motion."""
+    guides = {
+        "weapon": ["Inspect the game's prop and grip joints, and first/third-person camera framing.",
+                   "Author distinct idle, equip, aim, stylized recoil and reload poses as needed.",
+                   "Use offset recovery on torso, shoulders and prop; check hand contact and clipping.",
+                   "Use visual event markers for sound, VFX or prop state changes; no gameplay logic."],
+        "melee": ["Use readable anticipation, impact pose, follow-through and recovery.",
+                  "Stagger torso and limb tracks; preserve balance and a clear game silhouette.",
+                  "Add visual contact markers for effects; game hit detection is separate.",
+                  "Preview against the game's target dummy and check clipping."],
+        "locomotion": ["Author contact, passing and lift poses with matching loop endpoints.",
+                       "Offset arm swing, pelvis and chest; review foot sliding and speed transitions."],
+        "emote": ["Use facial/body silhouette if the rig supports it; vary timing and asymmetry.",
+                  "Preserve a clear expressive pose and settle naturally."],
+        "interaction": ["Inspect prop and hand alignment; author reach, contact, action and release.",
+                        "Check local transforms and intersections at contact."],
+        "custom": ["Define intention, key poses, contact events, anticipation and recovery.",
+                   "Use independent joint timing, physically plausible local ranges and preview iterations."]
+    }
+    key = category.lower().strip()
+    return {"category":key,"checks":guides.get(key,guides["custom"]),
+            "common":["Use exported motor C0/C1 to inspect actual local axes.",
+                      "Set Idle/Movement/Action priority to match runtime layering.",
+                      "Prefer cubic for continuous motion; deliberate holds require authored timing.",
+                      "Review in Studio. No automatic IK, motion capture or guaranteed natural result."]}
 
 
 @mcp.tool()

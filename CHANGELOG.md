@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.0 - Mesh, Map & AI Animation Preview
+
+### Added
+- Mesh/map inventory and structured audit JSON with scoped review examples.
+- Animation reference and KeyframeSequence inventory.
+- Motor6D rig export and validated rotational KeyframeSequence import with undo.
+- Local stdio Python MCP server for map review, key-pose interpolation and animation review.
+- Agent skills for natural animation and measured, reversible map optimization.
+
+### Limitations
+- No direct live Studio control in the local MCP server. A separate Studio MCP connection is required for live edits.
+- No measured triangle counts, FPS, memory, or guaranteed optimization gains.
+- No motion capture, IK, root translation, bone animation, or automatic asset publishing.
+- Studio and end-to-end MCP runtime testing pending.
+
+
 ## v0.5.0 - Object Workflow Update
 
 ### Added

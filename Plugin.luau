@@ -438,14 +438,19 @@ local ServerStorage = game:GetService("ServerStorage")
 local function mapSnapshot()
     local data = {schema="rostation.map.v1",counts={instances=0,parts=0,meshParts=0,specialMeshes=0,unanchored=0,collidable=0,shadowParts=0,lights=0,emitters=0,particleRate=0,animations=0},meshes={},examples={}}
     local ids = {}
+    local function example(kind,obj)
+        data.examples[kind] = data.examples[kind] or {}
+        local list = data.examples[kind]
+        if #list < 10 then table.insert(list,obj:GetFullName()) end
+    end
     local c = data.counts
     for _, obj in ipairs(targets()) do
         c.instances += 1
         if obj:IsA("BasePart") then
             c.parts += 1
-            if not obj.Anchored then c.unanchored += 1 end
+            if not obj.Anchored then c.unanchored += 1; example("unanchored",obj) end
             if obj.CanCollide then c.collidable += 1 end
-            if obj.CastShadow then c.shadowParts += 1 end
+            if obj.CastShadow then c.shadowParts += 1; example("shadowParts",obj) end
         end
         local meshId
         if obj:IsA("MeshPart") then c.meshParts += 1; meshId = obj.MeshId
@@ -453,10 +458,11 @@ local function mapSnapshot()
         if meshId and meshId ~= "" then
             ids[meshId] = (ids[meshId] or 0) + 1
         end
-        if obj:IsA("Light") and obj.Enabled then c.lights += 1 end
+        if obj:IsA("Light") and obj.Enabled then c.lights += 1; example("lights",obj) end
         if obj:IsA("ParticleEmitter") and obj.Enabled then
             c.emitters += 1
             c.particleRate += obj.Rate
+            example("emitters",obj)
         end
         if obj:IsA("Animation") then c.animations += 1 end
     end
@@ -511,7 +517,7 @@ local function rigTree()
     local rig = selected[1]
     local rootPart = rig:FindFirstChild("HumanoidRootPart")
     if not rootPart or not rootPart:IsA("BasePart") then error("Rig needs HumanoidRootPart.",0) end
-    local edges, incoming, names, nodes = {}, {}, {}, {}
+    local edges, incoming, names, nodes, visited = {}, {}, {}, {}, {}
     for _, motor in ipairs(rig:GetDescendants()) do
         if motor:IsA("Motor6D") then
             local a,b = motor.Part0,motor.Part1
@@ -524,7 +530,8 @@ local function rigTree()
         end
     end
     local function visit(part,parent)
-        if names[part.Name] then error("Rig part names must be unique.",0) end
+        if visited[part] or names[part.Name] then error("Rig tree must be acyclic with unique part names.",0) end
+        visited[part] = true
         names[part.Name] = true
         table.insert(nodes,{name=part.Name,parent=parent})
         if #nodes > 64 then error("Rig exceeds 64 connected parts.",0) end
@@ -532,7 +539,7 @@ local function rigTree()
     end
     visit(rootPart,"")
     if #nodes < 2 then error("No connected Motor6D joints found.",0) end
-    for part in pairs(incoming) do if not names[part.Name] then error("Disconnected Motor6D tree.",0) end end
+    for part in pairs(incoming) do if not visited[part] then error("Disconnected Motor6D tree.",0) end end
     return nodes
 end
 button("Export selected rig JSON",function()

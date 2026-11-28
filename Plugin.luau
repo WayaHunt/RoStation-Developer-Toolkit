@@ -1,4 +1,4 @@
--- RoStation Developer Toolkit v0.2.0
+-- RoStation Developer Toolkit v0.4.0
 -- Install as a local Roblox Studio plugin, not a runtime game script.
 local Selection = game:GetService("Selection")
 local History = game:GetService("ChangeHistoryService")
@@ -30,12 +30,17 @@ local function label(text, height, size, color)
     return append("TextLabel", {Size=UDim2.new(1,-5,0,height), BackgroundTransparency=1, Text=text, TextColor3=color or fg, TextSize=size, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true})
 end
 label("ROSTATION / TOOLKIT", 32, 21)
-label("v0.2.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
+label("v0.4.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
 local status = label("Select objects in Explorer to begin.", 40, 13)
 local output
 local lastReport = "Reports appear here."
 local filter
+local assetQuery
 local function report(s)
+    if #s > 48000 then
+        local boundary = utf8.offset(s,0,48001)
+        s = s:sub(1,(boundary or 48001)-1) .. "\n\n[Report truncated. Select fewer objects.]"
+    end
     lastReport = s
     if filter then filter.Text = "" end
     output.Text = s
@@ -73,26 +78,67 @@ local assetProperties = {
     {"ParticleEmitter", {"Texture"}}, {"Trail", {"Texture"}}, {"Beam", {"Texture"}},
     {"SurfaceAppearance", {"ColorMap", "MetalnessMap", "NormalMap", "RoughnessMap"}},
 }
-button("Scan asset references", function()
-    local rows, unique, seen = {}, {}, {}
-    for _, obj in ipairs(targets()) do
+local function collectAssets(objects)
+    local rows, counts = {}, {}
+    for _, obj in ipairs(objects) do
+        local seenProperties = {}
         for _, rule in ipairs(assetProperties) do
             if obj:IsA(rule[1]) then
                 for _, prop in ipairs(rule[2]) do
-                    local ok, value = pcall(function() return obj[prop] end)
-                    if ok and type(value) == "string" and value ~= "" then
-                        local key = obj:GetFullName() .. " | " .. prop .. " | " .. value
-                        if not seen[key] then
-                            seen[key] = true; unique[value] = true; table.insert(rows, key)
+                    if not seenProperties[prop] then
+                        seenProperties[prop] = true
+                        local ok, value = pcall(function() return obj[prop] end)
+                        if ok and type(value) == "string" and value ~= "" then
+                            counts[value] = (counts[value] or 0) + 1
+                            table.insert(rows,{object=obj,property=prop,value=value})
                         end
                     end
                 end
             end
         end
     end
+    return rows, counts
+end
+button("Scan asset references", function()
+    local refs, counts = collectAssets(targets())
+    local rows, repeated, unique = {}, {}, 0
+    for value, count in pairs(counts) do
+        unique += 1
+        if count > 1 then table.insert(repeated,("%d references | %s"):format(count,value)) end
+    end
+    for _, ref in ipairs(refs) do
+        table.insert(rows,ref.object:GetFullName().." | "..ref.property.." | "..ref.value)
+    end
     table.sort(rows)
-    local count = 0; for _ in pairs(unique) do count += 1 end
-    report(("Asset references: %d | Unique values: %d\n\n"):format(#rows,count) .. table.concat(rows,"\n"))
+    table.sort(repeated)
+    report(("Asset references: %d | Unique values: %d | Repeated values: %d\n\nREPEATED VALUES (may be intentional)\n"):format(#rows,unique,#repeated)
+        .. (#repeated > 0 and table.concat(repeated,"\n") or "None")
+        .. "\n\nALL REFERENCES\n" .. table.concat(rows,"\n"))
+end)
+assetQuery = append("TextBox",{Size=UDim2.new(1,-5,0,32),BackgroundColor3=panel,TextColor3=fg,TextSize=13,Font=Enum.Font.Gotham,PlaceholderText="Asset ID or exact reference URL...",ClearTextOnFocus=false,Text=""})
+make("UICorner",assetQuery,{CornerRadius=UDim.new(0,7)})
+local function numericId(value)
+    return value:match("^%s*(%d+)%s*$") or value:match("^rbxassetid://(%d+)$")
+        or value:match("^https?://www%.roblox%.com/asset/%?id=(%d+)$")
+end
+button("Select objects using asset",function()
+    local query = assetQuery.Text:match("^%s*(.-)%s*$")
+    if query == "" then error("Enter an asset ID or reference URL.",0) end
+    local queryId = numericId(query)
+    local refs = collectAssets(targets())
+    local matches, seen, lines = {}, {}, {}
+    for _, ref in ipairs(refs) do
+        if ref.value == query or (queryId and numericId(ref.value) == queryId) then
+            if not seen[ref.object] then
+                seen[ref.object] = true
+                table.insert(matches,ref.object)
+            end
+            table.insert(lines,ref.object:GetFullName().." | "..ref.property)
+        end
+    end
+    table.sort(lines)
+    if #matches > 0 then Selection:Set(matches) end
+    report(("Matched objects: %d | Matching properties: %d\nNo matches leaves selection unchanged.\n\n"):format(#matches,#lines)..table.concat(lines,"\n"))
 end)
 button("Audit scripts (read-only)", function()
     local rows, total, unreadable = {}, 0, 0
@@ -160,10 +206,58 @@ button("Inspect remote events and functions", function()
     table.sort(rows)
     report(("RemoteEvents: %d | RemoteFunctions: %d | Unreliable: %d\nInventory only; server validation must be reviewed separately.\n\n"):format(events,functions,unreliable)..table.concat(rows,"\n"))
 end)
+button("Review sensitive script patterns",function()
+    local rules = {
+        {label="Dynamic code execution",pattern="%f[%w_]loadstring%s*%("},
+        {label="Numeric module require",pattern="%f[%w_]require%s*%(%s*%d+"},
+        {label="HTTP request call",pattern=":%s*RequestAsync%s*%("},
+        {label="HTTP GET call",pattern=":%s*GetAsync%s*%("},
+        {label="HTTP POST call",pattern=":%s*PostAsync%s*%("},
+    }
+    local rows, inspected, unavailable = {}, 0, 0
+    for _, obj in ipairs(targets()) do
+        if obj:IsA("LuaSourceContainer") then
+            local ok, src = pcall(function() return Editor:GetEditorSource(obj) end)
+            if not ok then ok, src = pcall(function() return obj.Source end) end
+            if ok and type(src) == "string" then
+                inspected += 1
+                for lineNumber, line in ipairs(string.split(src,"\n")) do
+                    for _, rule in ipairs(rules) do
+                        if line:find(rule.pattern) then
+                            table.insert(rows,("%s:%d | %s"):format(obj:GetFullName(),lineNumber,rule.label))
+                        end
+                    end
+                end
+            else
+                unavailable += 1
+            end
+        end
+    end
+    table.sort(rows)
+    report(("Scripts inspected: %d | Unavailable: %d | Pattern matches: %d\nText heuristics only. Comments and benign calls may match; multiline or indirect calls may be missed. Source text is not included in this report.\n\n"):format(inspected,unavailable,#rows)..table.concat(rows,"\n"))
+end)
+button("Inspect UI visibility and size",function()
+    local rows, total, hidden, zero = {}, 0, 0, 0
+    for _, obj in ipairs(targets()) do
+        if obj:IsA("GuiObject") then
+            total += 1
+            local flags = {}
+            if not obj.Visible then hidden += 1; table.insert(flags,"Visible=false") end
+            if obj.AbsoluteSize.X <= 0 or obj.AbsoluteSize.Y <= 0 then
+                zero += 1
+                table.insert(flags,"Zero size in preview")
+            end
+            if #flags > 0 then table.insert(rows,obj:GetFullName().." | "..table.concat(flags,", ")) end
+        end
+    end
+    table.sort(rows)
+    report(("UI objects: %d | Explicitly hidden: %d | Zero-sized: %d\nPreview observations, not necessarily errors.\n\n"):format(total,hidden,zero)..table.concat(rows,"\n"))
+end)
 local function align(mode)
     if RunService:IsRunning() then error("Stop play testing before editing UI.",0) end
     local selected = Selection:Get()
-    if #selected < 2 then error("Select at least two sibling GuiObjects.",0) end
+    local distribute = mode == "distribute X" or mode == "distribute Y"
+    if #selected < (distribute and 3 or 2) then error(distribute and "Select at least three sibling GuiObjects." or "Select at least two sibling GuiObjects.",0) end
     local parent = selected[1].Parent
     if not parent or not (parent:IsA("GuiObject") or parent:IsA("LayerCollector")) then error("Unsupported UI parent.",0) end
     for _, obj in ipairs(selected) do
@@ -184,7 +278,7 @@ local function align(mode)
         ancestor = ancestor.Parent
     end
     if parent:IsA("GuiObject") and parent.AutomaticSize ~= Enum.AutomaticSize.None then error("Use a parent with fixed size.",0) end
-    local horizontal = mode == "left" or mode == "right" or mode == "center X"
+    local horizontal = mode == "left" or mode == "right" or mode == "center X" or mode == "distribute X"
     local far = mode == "right" or mode == "bottom"
     local center = mode == "center X" or mode == "center Y"
     local edge = far and -math.huge or math.huge
@@ -197,24 +291,36 @@ local function align(mode)
         local anchor = start + (far and span or (center and span/2 or 0))
         minEdge, maxEdge = math.min(minEdge,start), math.max(maxEdge,start+span)
         edge = far and math.max(edge,anchor) or math.min(edge,anchor)
-        table.insert(snapshots,{object=obj,position=obj.Position,anchor=anchor})
+        table.insert(snapshots,{object=obj,position=obj.Position,anchor=anchor,start=start,span=span})
     end
     if center then edge = (minEdge+maxEdge)/2 end
+    if distribute then
+        table.sort(snapshots,function(a,b) if a.start == b.start then return a.span > b.span end; return a.start < b.start end)
+        local occupied = 0
+        for _, item in ipairs(snapshots) do occupied += item.span end
+        local gap = (maxEdge-minEdge-occupied)/(#snapshots-1)
+        if gap < 0 then error("Not enough space for non-overlapping distribution.",0) end
+        local nextStart = minEdge
+        for _, item in ipairs(snapshots) do
+            item.delta = nextStart-item.start
+            nextStart += item.span+gap
+        end
+    end
     local recording = History:TryBeginRecording("RoStationAlign", "RoStation UI alignment")
     if not recording then error("Unable to begin undo recording.",0) end
     local ok, err = pcall(function()
         for _, item in ipairs(snapshots) do
             local p = item.position
-            local delta = edge - item.anchor
+            local delta = item.delta or (edge - item.anchor)
             if horizontal then item.object.Position=UDim2.new(p.X.Scale,p.X.Offset+delta,p.Y.Scale,p.Y.Offset)
             else item.object.Position=UDim2.new(p.X.Scale,p.X.Offset,p.Y.Scale,p.Y.Offset+delta) end
         end
     end)
     History:FinishRecording(recording,ok and Enum.FinishRecordingOperation.Commit or Enum.FinishRecordingOperation.Cancel)
     if not ok then error(err,0) end
-    report(("Aligned %d UI objects: %s. Undo with Ctrl+Z."):format(#selected,mode))
+    report(("Updated %d UI objects: %s. Undo with Ctrl+Z."):format(#selected,mode))
 end
-for _, mode in ipairs({"left", "top", "right", "bottom", "center X", "center Y"}) do
+for _, mode in ipairs({"left", "top", "right", "bottom", "center X", "center Y", "distribute X", "distribute Y"}) do
     local alignmentMode = mode
     button("Align selected UI " .. alignmentMode,function() align(alignmentMode) end)
 end

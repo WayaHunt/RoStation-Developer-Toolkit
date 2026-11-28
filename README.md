@@ -2,7 +2,7 @@
 
 A small, local-only Roblox Studio plugin for inspecting selected objects and aligning UI elements. No API key, HTTP requests, or paid service is required.
 
-## Features (v0.6.0)
+## Features (v0.6.5)
 - Scan asset references (images, meshes, textures, sounds, animations, and effects), with repeated-reference counts.
 - Find and select objects using an asset ID or exact reference URL within the selected scope.
 - Audit script line counts and simple review markers without modifying source.
@@ -14,6 +14,16 @@ A small, local-only Roblox Studio plugin for inspecting selected objects and ali
 - Inventory RemoteEvent, RemoteFunction, and UnreliableRemoteEvent instances.
 - Distribute three or more sibling GUI objects with equal horizontal or vertical gaps, with undo support.
 - Filter and clear local reports; very long reports are truncated.
+
+## New in v0.6.5: Universal Motion Update
+
+- Independent per-joint key tracks with cubic, linear and smoothstep interpolation for general game motions, including weapon-prop animations, melee, movement, emotes and interactions.
+- Rig exports now include Motor6D names, C0/C1 matrices and part sizes for pose authoring.
+- Animation v2 import supports local joint translations, configurable animation priority and visual timeline markers, alongside the existing v1 format.
+- MCP tools `generate_motion` and `motion_design_guide` plus the expanded [animation skill](.agents/skills/rostation-animation/SKILL.md).
+- Standard-library motion compiler regression tests in `mcp/test_motion.py`.
+
+See [MCP usage and example](mcp/README.md). These tools interpolate AI-authored poses, not prebuilt motion-capture clips. The actual rig and its prop constraints must be inspected. No automatic IK, world root motion, limb masking or animation upload; Studio preview and runtime integration testing remain pending.
 
 ## New in v0.6.0: Mesh, map and AI animation
 

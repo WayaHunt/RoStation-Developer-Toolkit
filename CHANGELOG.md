@@ -1,0 +1,33 @@
+# Changelog
+
+## v0.4.0 - Combined development preview
+
+This update combines the planned v0.3.0 and v0.4.0 feature groups in one version. v0.3.0 is not a separately published release.
+
+### Added
+- Repeated asset-reference counts and asset ID / exact URL lookup within selected objects.
+- Selection of matching asset objects without changing the selection when no matches are found.
+- Read-only sensitive-script-pattern review with script paths, line numbers and labels rather than source text.
+- UI visibility and zero-size inspection.
+- Equal-gap horizontal and vertical distribution of three or more sibling GUI objects, with undo.
+
+### Fixed / improved
+- Asset scan now deduplicates properties per instance rather than collapsing distinct same-name instances.
+- Very long reports are truncated on a UTF-8 boundary.
+- Updated documentation and manual smoke tests.
+
+### Known limitations
+- Studio runtime testing is pending.
+- Script findings are text heuristics, not verified vulnerabilities.
+- UI observations depend on the current preview; distribution requires simple unscaled layouts and enough space.
+
+## v0.2.0 - Previous source version
+
+- Expanded alignment to six directions, added duplicate sibling name inspection and remote instance inventory.
+- Added report filtering and clearing.
+
+## v0.1.0 - Initial source version
+
+- Asset reference scanning, script auditing, scene counts, basic UI alignment and undo support.
+
+Earlier source versions are listed here for development history; published GitHub releases are not asserted.

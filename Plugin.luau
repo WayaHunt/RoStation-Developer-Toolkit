@@ -1,4 +1,4 @@
--- RoStation Developer Toolkit v0.1.0
+-- RoStation Developer Toolkit v0.2.0
 -- Install as a local Roblox Studio plugin, not a runtime game script.
 local Selection = game:GetService("Selection")
 local History = game:GetService("ChangeHistoryService")
@@ -30,12 +30,17 @@ local function label(text, height, size, color)
     return append("TextLabel", {Size=UDim2.new(1,-5,0,height), BackgroundTransparency=1, Text=text, TextColor3=color or fg, TextSize=size, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true})
 end
 label("ROSTATION / TOOLKIT", 32, 21)
-label("v0.1.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
+label("v0.2.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
 local status = label("Select objects in Explorer to begin.", 40, 13)
 local output
 local function report(s)
+    local limit = 24000
+    if #s > limit then
+        local boundary = utf8.offset(s, 0, limit + 1)
+        s = s:sub(1, (boundary or limit + 1) - 1) .. "\n\n[Report truncated. Select fewer objects.]"
+    end
     output.Text = s
-    status.Text = "Complete • " .. tostring(#Selection:Get()) .. " selected"
+    status.Text = (s:sub(1,6) == "Error:" and "Error" or "Complete") .. " • " .. tostring(#Selection:Get()) .. " selected"
 end
 local function button(text, fn)
     local b = append("TextButton", {Size=UDim2.new(1,-5,0,36), BackgroundColor3=panel, TextColor3=fg, BorderSizePixel=0, Text=text, TextSize=14, Font=Enum.Font.GothamMedium})
@@ -67,7 +72,7 @@ local assetProperties = {
     {"SurfaceAppearance", {"ColorMap", "MetalnessMap", "NormalMap", "RoughnessMap"}},
 }
 button("Scan asset references", function()
-    local rows, unique, seen = {}, {}, {}
+    local rows, unique = {}, {}
     for _, obj in ipairs(targets()) do
         for _, rule in ipairs(assetProperties) do
             if obj:IsA(rule[1]) then
@@ -75,17 +80,25 @@ button("Scan asset references", function()
                     local ok, value = pcall(function() return obj[prop] end)
                     if ok and type(value) == "string" and value ~= "" then
                         local key = obj:GetFullName() .. " | " .. prop .. " | " .. value
-                        if not seen[key] then
-                            seen[key] = true; unique[value] = true; table.insert(rows, key)
-                        end
+                        unique[value] = (unique[value] or 0) + 1
+                        table.insert(rows, key)
                     end
                 end
             end
         end
     end
     table.sort(rows)
-    local count = 0; for _ in pairs(unique) do count += 1 end
-    report(("Asset references: %d | Unique values: %d\n\n"):format(#rows,count) .. table.concat(rows,"\n"))
+    local count, repeated = 0, {}
+    for value, references in pairs(unique) do
+        count += 1
+        if references > 1 then
+            table.insert(repeated, ("%d references | %s"):format(references, value))
+        end
+    end
+    table.sort(repeated)
+    report(("Asset references: %d | Unique values: %d | Repeated values: %d\n\nREPEATED REFERENCES (not necessarily problems)\n"):format(#rows,count,#repeated)
+        .. (#repeated > 0 and table.concat(repeated,"\n") or "None")
+        .. "\n\nALL REFERENCES\n" .. table.concat(rows,"\n"))
 end)
 button("Audit scripts (read-only)", function()
     local rows, total, unreadable = {}, 0, 0
@@ -120,6 +133,58 @@ button("Inspect scene counts", function()
     local lines = {}; for _, row in ipairs(rows) do table.insert(lines, row.class .. ": " .. row.n) end
     report("Instances: "..total.."\nNot a runtime performance benchmark.\n\n"..table.concat(lines,"\n"))
 end)
+button("Inspect hierarchy (read-only)", function()
+    local objects = targets()
+    local groups, issues = {}, {}
+    local emptyFolders = 0
+    for _, obj in ipairs(objects) do
+        local parent = obj.Parent
+        if parent then
+            local byName = groups[parent]
+            if not byName then byName = {}; groups[parent] = byName end
+            byName[obj.Name] = (byName[obj.Name] or 0) + 1
+        end
+        if obj:IsA("Folder") and #obj:GetChildren() == 0 then
+            emptyFolders += 1
+            table.insert(issues, "Empty folder | " .. obj:GetFullName())
+        end
+    end
+    local duplicateGroups = 0
+    for parent, byName in pairs(groups) do
+        for name, count in pairs(byName) do
+            if count > 1 then
+                duplicateGroups += 1
+                table.insert(issues, ("%d same-name siblings | %s | %s"):format(count, parent:GetFullName(), name))
+            end
+        end
+    end
+    table.sort(issues)
+    report(("Inspected: %d | Duplicate name groups: %d | Empty folders: %d\nOnly selected objects and descendants are included. Findings may be intentional.\n\n"):format(#objects,duplicateGroups,emptyFolders)
+        .. (#issues > 0 and table.concat(issues,"\n") or "No matching findings."))
+end)
+button("Inspect UI (read-only)", function()
+    local count, hidden, zero, rows = 0, 0, 0, {}
+    for _, obj in ipairs(targets()) do
+        if obj:IsA("GuiObject") then
+            count += 1
+            local flags = {}
+            if not obj.Visible then
+                hidden += 1
+                table.insert(flags, "Visible=false")
+            end
+            if obj.AbsoluteSize.X <= 0 or obj.AbsoluteSize.Y <= 0 then
+                zero += 1
+                table.insert(flags, "zero-sized in current preview")
+            end
+            if #flags > 0 then
+                table.insert(rows, obj:GetFullName() .. " | " .. table.concat(flags,", "))
+            end
+        end
+    end
+    table.sort(rows)
+    report(("GuiObjects: %d | Visible=false: %d | Zero-sized: %d\nPreview-dependent observations, not errors. Hidden objects may be intentional.\n\n"):format(count,hidden,zero)
+        .. (#rows > 0 and table.concat(rows,"\n") or "No matching findings."))
+end)
 local function align(horizontal)
     if RunService:IsRunning() then error("Stop play testing before editing UI.",0) end
     local selected = Selection:Get()
@@ -132,19 +197,32 @@ local function align(horizontal)
     for _, child in ipairs(parent:GetChildren()) do
         if child:IsA("UIGridStyleLayout") or child:IsA("UIScale") then error("Alignment is unavailable under a layout or UIScale.",0) end
     end
+    local ancestor = parent
+    while ancestor do
+        if ancestor:IsA("GuiObject") and ancestor.Rotation ~= 0 then
+            error("Alignment is unavailable under rotated ancestors.",0)
+        end
+        for _, child in ipairs(ancestor:GetChildren()) do
+            if child:IsA("UIScale") then error("Alignment is unavailable under scaled ancestors.",0) end
+        end
+        if ancestor:IsA("LayerCollector") then break end
+        ancestor = ancestor.Parent
+    end
     local edge = math.huge
+    local positions = {}
     for _, obj in ipairs(selected) do
         for _, child in ipairs(obj:GetChildren()) do
             if child:IsA("UIScale") then error("Selected GuiObjects must not contain UIScale.",0) end
         end
-        edge = math.min(edge,horizontal and obj.AbsolutePosition.X or obj.AbsolutePosition.Y)
+        positions[obj] = horizontal and obj.AbsolutePosition.X or obj.AbsolutePosition.Y
+        edge = math.min(edge,positions[obj])
     end
     local recording = History:TryBeginRecording("RoStationAlign", "RoStation UI alignment")
     if not recording then error("Unable to begin undo recording.",0) end
     local ok, err = pcall(function()
         for _, obj in ipairs(selected) do
             local p = obj.Position
-            local delta = edge - (horizontal and obj.AbsolutePosition.X or obj.AbsolutePosition.Y)
+            local delta = edge - positions[obj]
             if horizontal then obj.Position=UDim2.new(p.X.Scale,p.X.Offset+delta,p.Y.Scale,p.Y.Offset)
             else obj.Position=UDim2.new(p.X.Scale,p.X.Offset,p.Y.Scale,p.Y.Offset+delta) end
         end

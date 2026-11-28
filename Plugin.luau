@@ -1,4 +1,4 @@
--- RoStation Developer Toolkit v0.4.0
+-- RoStation Developer Toolkit v0.5.0
 -- Install as a local Roblox Studio plugin, not a runtime game script.
 local Selection = game:GetService("Selection")
 local History = game:GetService("ChangeHistoryService")
@@ -30,7 +30,7 @@ local function label(text, height, size, color)
     return append("TextLabel", {Size=UDim2.new(1,-5,0,height), BackgroundTransparency=1, Text=text, TextColor3=color or fg, TextSize=size, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true})
 end
 label("ROSTATION / TOOLKIT", 32, 21)
-label("v0.4.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
+label("v0.5.0  •  Local-only Studio utilities", 24, 13, Color3.fromRGB(156,174,200))
 local status = label("Select objects in Explorer to begin.", 40, 13)
 local output
 local lastReport = "Reports appear here."
@@ -324,7 +324,115 @@ for _, mode in ipairs({"left", "top", "right", "bottom", "center X", "center Y",
     local alignmentMode = mode
     button("Align selected UI " .. alignmentMode,function() align(alignmentMode) end)
 end
-button("Clear report", function() report("Reports appear here.") end)
+label("OBJECT SEARCH / BATCH EDIT",28,15)
+local function field(placeholder)
+    local box = append("TextBox",{Size=UDim2.new(1,-5,0,32),BackgroundColor3=panel,TextColor3=fg,TextSize=13,Font=Enum.Font.Gotham,PlaceholderText=placeholder,ClearTextOnFocus=false,Text=""})
+    make("UICorner",box,{CornerRadius=UDim.new(0,7)})
+    return box
+end
+local nameQuery = field("Object name contains...")
+local classQuery = field("Class name (optional, exact)...")
+button("Find and select objects",function()
+    local name = nameQuery.Text:match("^%s*(.-)%s*$"):lower()
+    local class = classQuery.Text:match("^%s*(.-)%s*$"):lower()
+    if name == "" and class == "" then error("Enter a name or class to search.",0) end
+    local matches, rows = {}, {}
+    for _, obj in ipairs(targets()) do
+        if (name == "" or obj.Name:lower():find(name,1,true))
+            and (class == "" or obj.ClassName:lower() == class) then
+            table.insert(matches,obj)
+            table.insert(rows,obj:GetFullName().." | "..obj.ClassName)
+        end
+    end
+    table.sort(rows)
+    if #matches > 0 then Selection:Set(matches) end
+    report(("Matched objects: %d\nNo matches leaves selection unchanged.\n\n"):format(#matches)..table.concat(rows,"\n"))
+end)
+local prefix = field("Rename prefix (optional)")
+local suffix = field("Rename suffix (optional)")
+local pendingRename
+local function clearRename()
+    pendingRename = nil
+end
+prefix:GetPropertyChangedSignal("Text"):Connect(clearRename)
+suffix:GetPropertyChangedSignal("Text"):Connect(clearRename)
+button("Preview rename selected objects",function()
+    clearRename()
+    if RunService:IsRunning() then error("Stop play testing before editing.",0) end
+    local selected = Selection:Get()
+    if #selected == 0 then error("Select objects to rename.",0) end
+    if prefix.Text == "" and suffix.Text == "" then error("Enter a prefix or suffix.",0) end
+    local plan, rows, proposed = {}, {}, {}
+    for _, obj in ipairs(selected) do
+        if not obj.Parent or obj.Parent == game or obj == game then
+            error("Services and detached objects cannot be renamed here.",0)
+        end
+        local newName = prefix.Text .. obj.Name .. suffix.Text
+        if #newName > 100 then error("Proposed names must be at most 100 bytes.",0) end
+        local item = {object=obj,parent=obj.Parent,old=obj.Name,new=newName}
+        table.insert(plan,item)
+        proposed[obj] = newName
+        table.insert(rows,obj:GetFullName().." -> "..newName)
+    end
+    -- Reject collisions instead of producing ambiguous sibling names.
+    for _, item in ipairs(plan) do
+        for _, sibling in ipairs(item.parent:GetChildren()) do
+            if sibling ~= item.object and (proposed[sibling] or sibling.Name) == item.new then
+                error("Rename would create duplicate siblings: "..item.new,0)
+            end
+        end
+    end
+    table.sort(rows)
+    pendingRename = plan
+    report(("Preview: %d selected objects. No objects changed.\nClick Apply previewed rename to commit.\n\n"):format(#plan)..table.concat(rows,"\n"))
+end)
+button("Apply previewed rename",function()
+    if RunService:IsRunning() then error("Stop play testing before editing.",0) end
+    local plan = pendingRename
+    pendingRename = nil
+    if not plan then error("Generate a fresh rename preview first.",0) end
+    local selected, proposed = {}, {}
+    local current = Selection:Get()
+    for _, obj in ipairs(current) do selected[obj] = true end
+    if #current ~= #plan then error("Selection changed; preview again.",0) end
+    for _, item in ipairs(plan) do
+        if not selected[item.object] or item.object.Parent ~= item.parent or item.object.Name ~= item.old then
+            error("Selection or hierarchy changed; preview again.",0)
+        end
+        proposed[item.object] = item.new
+    end
+    for _, item in ipairs(plan) do
+        for _, sibling in ipairs(item.parent:GetChildren()) do
+            if sibling ~= item.object and (proposed[sibling] or sibling.Name) == item.new then
+                error("Sibling name conflict; preview again.",0)
+            end
+        end
+    end
+    local recording = History:TryBeginRecording("RoStationRename","RoStation batch rename")
+    if not recording then error("Unable to begin undo recording.",0) end
+    local ok, err = pcall(function()
+        for _, item in ipairs(plan) do item.object.Name = item.new end
+    end)
+    History:FinishRecording(recording,ok and Enum.FinishRecordingOperation.Commit or Enum.FinishRecordingOperation.Cancel)
+    if not ok then error(err,0) end
+    report(("Renamed %d selected objects. Undo with Ctrl+Z.\nName-based script references are not automatically updated."):format(#plan))
+end)
+button("Inspect part configuration",function()
+    local rows, parts, unanchored, noncolliding = {}, 0, 0, 0
+    for _, obj in ipairs(targets()) do
+        if obj:IsA("BasePart") then
+            parts += 1
+            if not obj.Anchored then unanchored += 1 end
+            if not obj.CanCollide then noncolliding += 1 end
+            if not obj.Anchored or not obj.CanCollide then
+                table.insert(rows,("%s | Anchored=%s | CanCollide=%s"):format(obj:GetFullName(),tostring(obj.Anchored),tostring(obj.CanCollide)))
+            end
+        end
+    end
+    table.sort(rows)
+    report(("Parts: %d | Unanchored: %d | Non-colliding: %d\nConfiguration inventory only; these settings may be intentional.\n\n"):format(parts,unanchored,noncolliding)..table.concat(rows,"\n"))
+end)
+button("Clear report", function() clearRename(); report("Reports appear here.") end)
 label("REPORT  /  Select text to copy",26,13)
 filter = append("TextBox", {Size=UDim2.new(1,-5,0,32), BackgroundColor3=panel, TextColor3=fg, TextSize=13, Font=Enum.Font.Gotham, PlaceholderText="Filter report lines...", ClearTextOnFocus=false, Text=""})
 make("UICorner",filter,{CornerRadius=UDim.new(0,7)})
@@ -341,7 +449,7 @@ filter:GetPropertyChangedSignal("Text"):Connect(function()
     end
     output.Text = #matches > 0 and table.concat(matches,"\n") or "No matching lines."
 end)
-local connection = Selection.SelectionChanged:Connect(function() status.Text=("%d object(s) selected"):format(#Selection:Get()) end)
+local connection = Selection.SelectionChanged:Connect(function() clearRename(); status.Text=("%d object(s) selected"):format(#Selection:Get()) end)
 toggle.Click:Connect(function() widget.Enabled=not widget.Enabled end)
 widget:GetPropertyChangedSignal("Enabled"):Connect(function() toggle:SetActive(widget.Enabled) end)
 toggle:SetActive(widget.Enabled)

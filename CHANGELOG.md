@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.0 - Object Workflow Update
+
+### Added
+- Case-insensitive object-name and exact-class search within selected objects and descendants.
+- Prefix/suffix batch rename with preview, selection and hierarchy validation, collision checks, and undo recording.
+- Read-only BasePart anchoring and collision configuration inventory.
+
+### Notes
+- Rename applies only to explicitly selected objects, not their descendants.
+- Name-based code references are not automatically updated.
+- Studio runtime and regression tests remain pending.
+
+
 ## v0.4.0 - Combined development preview
 
 This update combines the planned v0.3.0 and v0.4.0 feature groups in one version. v0.3.0 is not a separately published release.

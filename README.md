@@ -2,7 +2,7 @@
 
 A small, local-only Roblox Studio plugin for inspecting selected objects and aligning UI elements. No API key, HTTP requests, or paid service is required.
 
-## Features (v0.5.0)
+## Features (v0.6.0)
 - Scan asset references (images, meshes, textures, sounds, animations, and effects), with repeated-reference counts.
 - Find and select objects using an asset ID or exact reference URL within the selected scope.
 - Audit script line counts and simple review markers without modifying source.
@@ -14,6 +14,25 @@ A small, local-only Roblox Studio plugin for inspecting selected objects and ali
 - Inventory RemoteEvent, RemoteFunction, and UnreliableRemoteEvent instances.
 - Distribute three or more sibling GUI objects with equal horizontal or vertical gaps, with undo support.
 - Filter and clear local reports; very long reports are truncated.
+
+## New in v0.6.0: Mesh, map and AI animation
+
+- Mesh and map statistics: counts of selected-scope MeshParts, SpecialMeshes, unique mesh reference strings, anchored/collidable/shadow-related part settings, enabled lights and emitters, and configured particle rate. Repeated asset references are listed; actual triangles, draw calls, memory and FPS are not measured.
+- Map audit JSON: export counts, the top 100 mesh reference strings and up to 10 example paths per review category. Analyze the export with the local MCP server, then use a separately connected Studio MCP server for approved live changes.
+- Animation inventory: list AnimationId values, empty IDs, unique reference counts, KeyframeSequence lengths, keyframe counts and looping.
+- Rig JSON export: select one connected Motor6D Model rooted at HumanoidRootPart, with unique part names and at most 64 connected parts.
+- AI animation JSON import: build a rotational KeyframeSequence in ServerStorage from validated, rig-specific keyframes; maximum 240 frames and 30 seconds. Undo supported. No asset is uploaded.
+- Local Python MCP server: map analysis, key-pose interpolation and natural-motion review checklist.
+- Agent skills: [natural animation](.agents/skills/rostation-animation/SKILL.md) and [map optimization](.agents/skills/rostation-map-optimization/SKILL.md).
+
+See [MCP setup and workflow](mcp/README.md). The server exchanges JSON rather than directly controlling Studio. Live changes need a separate Studio MCP connection. Animation quality depends on the rig, authored poses and preview iteration. Bone-based rigs, IK, root translation and animation publishing are not supported by the importer.
+
+### Additional smoke tests (pending)
+- Select a folder with two MeshParts using the same mesh ID, plus a light and emitter. Verify counts and JSON export, then run the MCP map tool and review candidates.
+- Select a standard Motor6D rig, export its JSON and generate a two-pose, one-second test clip with known joint names. Import the returned JSON and verify the hierarchy, times and looping in the created KeyframeSequence.
+- Reject unknown joint names, non-increasing frame times and oversized inputs. Undo the import.
+- Check the animation inventory with an empty AnimationId and the created KeyframeSequence.
+- Run previous regression checks on a disposable Studio place. End-to-end MCP and Studio runtime testing remain pending.
 
 ## New in v0.5.0
 

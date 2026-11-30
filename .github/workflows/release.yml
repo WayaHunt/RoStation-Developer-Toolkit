@@ -1,0 +1,92 @@
+name: Validate and publish release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - VERSION
+      - .github/workflows/release.yml
+      - scripts/publish_release.py
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rostation-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'WayaHunt/RoStation-Developer-Toolkit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install validation dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y liblua5.4-0
+          python -m pip install -r mcp/requirements.txt
+      - name: Verify generated Studio sources match this commit
+        run: |
+          python scripts/build_release.py --bundle-only
+          git diff --exit-code -- Plugin.luau RoStation-Toolkit.rbxmx
+      - name: Python regression tests
+        env:
+          OPENAI_API_KEY: ''
+        run: python -m unittest discover -s mcp -p 'test_*.py' -v
+      - name: JavaScript syntax and frontend state regressions
+        run: |
+          node --check mcp/web/app.js
+          node tests/test_frontend_state.cjs
+      - name: Shared Lua syntax and embedded WorldLab parity
+        run: python scripts/check_studio_logic.py
+      - name: Build deterministic release assets and verify checksums
+        run: python scripts/publish_release.py prepare --assets "$RUNNER_TEMP/rostation-assets"
+      - name: Preserve the exact tested assets
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rostation-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rostation-assets/
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: validate
+    if: github.repository == 'WayaHunt/RoStation-Developer-Toolkit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Download only this run's validated artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/rostation-assets/
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Create a new exact-commit tag and publish verified assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/publish_release.py publish --assets "$RUNNER_TEMP/rostation-assets"

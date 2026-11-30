@@ -1,5 +1,34 @@
 # Changelog
 
+## v1.0.0 - World, Build & Motion (2026-11-30)
+
+### Added
+
+- Grayscale gradient Studio workspace with World, Build, Motion, Inspect, UI, and Data tabs and a separate report area.
+- What-If Lab for declared gameplay capabilities: AND requirements, alternative providers, outage simulation, newly affected systems, bounded explanations, and single-failure ranking.
+- Offline road builder from ordered waypoints, including spline sections, lanes, and sidewalks; preview-before-build and Undo.
+- Offline modular building shells with interior space, front entry, windows, and stairs; editable Roblox Parts and Undo.
+- Motion Lab timeline, pose transforms, frame retiming, event markers, duplication, speed variants, reversed keyframes, local-X mirroring, and loop endpoint copies.
+- Permission-checked AnimationClipProvider import of accessible KeyframeSequence animation assets. No ownership bypass or automatic publishing.
+- Local Director browser workspace with example loading, offline world analysis, and validated branching scenario rehearsal.
+- Optional user-provided OpenAI API key input for Director and rig-specific motion generation using Responses Structured Outputs. Local result validation, in-memory key handling, no automatic retries, and no automatic Studio application.
+- MCP tools `simulate_world_scenario`, `analyze_world_resilience`, and `rehearse_world_director`, bringing the total to eight.
+- Release bundle builder, local launchers, example JSON, world schema documentation, and Python regression tests covering world/Director behavior, motion, local HTTP boundaries, and mocked API responses.
+- GitHub release workflow that validates the source, builds versioned downloads, and publishes the checked commit with SHA-256 checksums.
+
+### Fixed / improved
+
+- Hardened malformed-input, finite-number, Unicode/name, rig-tree, frame-count, marker, and map-export validation.
+- Coalesced near-identical uniform/authored sample times while preserving exact authored timestamps.
+- Preserved legacy v1 rotational animation and v2 independent-track workflows, along with existing inspection, rename, and UI tools.
+- Retained original clips for batch motion variations and added explicit failure handling around Undo recordings and detached copies.
+
+### Validation and scope
+
+Local Python tests and a real stdio MCP initialize/list/call smoke test passed. API handling was tested with mocked responses. Shared Lua/Luau syntax checks are not Roblox runtime tests. Actual Studio UI, Undo, generated geometry, rig playback, asset permission behavior, and live API generation remain to be checked in Studio/on the user's API project. This source release is distributed through GitHub; Roblox Creator Store publication is separate.
+
+No automatic IK/contact solver, bone-rig import, CurveAnimation editor, full game-script execution, automatic dependency discovery, measured FPS/triangle optimization, terrain grading, intersection solving, or automatic asset publishing is claimed.
+
 ## v0.6.5 - Universal Motion Preview
 
 - Added independent joint tracks and shape-preserving cubic interpolation alongside linear and smoothstep options.

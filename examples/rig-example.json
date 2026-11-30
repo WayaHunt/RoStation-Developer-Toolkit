@@ -1,0 +1,25 @@
+{
+  "schema": "rostation.rig.v1",
+  "nodes": [
+    {
+      "name": "HumanoidRootPart",
+      "parent": ""
+    },
+    {
+      "name": "Torso",
+      "parent": "HumanoidRootPart"
+    },
+    {
+      "name": "Left Arm",
+      "parent": "Torso"
+    },
+    {
+      "name": "Right Arm",
+      "parent": "Torso"
+    },
+    {
+      "name": "Head",
+      "parent": "Torso"
+    }
+  ]
+}

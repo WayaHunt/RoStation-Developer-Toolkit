@@ -1,0 +1,74 @@
+{
+  "schema": "rostation.world.v1",
+  "systems": [
+    {
+      "id": "fuel",
+      "name": "Fuel reserve",
+      "path": "Demo.FuelReserve",
+      "enabled": true,
+      "provides": [
+        "fuel"
+      ],
+      "requires": []
+    },
+    {
+      "id": "grid",
+      "name": "Main power",
+      "path": "Demo.MainPower",
+      "enabled": true,
+      "provides": [
+        "power"
+      ],
+      "requires": []
+    },
+    {
+      "id": "backup",
+      "name": "Backup generator",
+      "path": "Demo.BackupGenerator",
+      "enabled": true,
+      "provides": [
+        "power"
+      ],
+      "requires": [
+        "fuel"
+      ]
+    },
+    {
+      "id": "hospital",
+      "name": "Recovery station",
+      "path": "Demo.RecoveryStation",
+      "enabled": true,
+      "provides": [
+        "healing"
+      ],
+      "requires": [
+        "power"
+      ]
+    },
+    {
+      "id": "garage",
+      "name": "Vehicle bay",
+      "path": "Demo.VehicleBay",
+      "enabled": true,
+      "provides": [
+        "vehicles"
+      ],
+      "requires": [
+        "power"
+      ]
+    },
+    {
+      "id": "dispatch",
+      "name": "Response hub",
+      "path": "Demo.ResponseHub",
+      "enabled": true,
+      "provides": [
+        "response"
+      ],
+      "requires": [
+        "power",
+        "vehicles"
+      ]
+    }
+  ]
+}

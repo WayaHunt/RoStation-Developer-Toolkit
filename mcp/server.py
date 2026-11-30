@@ -1,28 +1,51 @@
 """Local stdio MCP tools. No Studio connection or network access is required."""
-import math
 from typing import Any
 from mcp.server.fastmcp import FastMCP
-from motion import build_clip
+from motion import build_clip, number, rig_names, sample_times, text_field, vector
 
 mcp = FastMCP("rostation-toolkit")
 
 
 def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError("Expected a finite number")
-    return float(value)
+    return number(value)
 
 
 @mcp.tool()
 def analyze_map(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Review a rostation.map.v1 export; return review candidates, not automatic edits."""
-    if snapshot.get("schema") != "rostation.map.v1":
+    if not isinstance(snapshot, dict) or snapshot.get("schema") != "rostation.map.v1":
         raise ValueError("Use Export map audit JSON in Studio")
-    counts = snapshot["counts"]
+    source_counts = snapshot.get("counts")
+    if not isinstance(source_counts, dict):
+        raise ValueError("Expected map counts")
+    counts = {key: source_counts[key] for key in (
+        "instances", "parts", "meshParts", "specialMeshes", "uniqueMeshReferences",
+        "unanchored", "collidable", "shadowParts", "lights", "emitters", "particleRate", "animations"
+    ) if key in source_counts}
     for key in ("parts", "meshParts", "uniqueMeshReferences", "unanchored", "shadowParts", "lights", "emitters", "particleRate"):
-        if _number(counts[key]) < 0:
-            raise ValueError("Negative count: " + key)
+        if key not in counts or _number(counts[key]) < 0:
+            raise ValueError("Missing or negative count: " + key)
+        if key != "particleRate" and counts[key] != int(counts[key]):
+            raise ValueError("Expected an integer count: " + key)
+    for key, value in counts.items():
+        if _number(value) < 0 or (key != "particleRate" and value != int(value)):
+            raise ValueError("Invalid map count: " + key)
     examples = snapshot.get("examples", {})
+    if not isinstance(examples, dict):
+        raise ValueError("Expected map example lists")
+    for paths in examples.values():
+        if not isinstance(paths, list) or len(paths) > 10 or any(not isinstance(p, str) or len(p) > 4096 for p in paths):
+            raise ValueError("Expected at most 10 example paths per category")
+    meshes = snapshot.get("meshes", [])
+    if not isinstance(meshes, list) or len(meshes) > 100:
+        raise ValueError("Expected at most 100 mesh references")
+    for mesh in meshes:
+        if (not isinstance(mesh, dict) or not isinstance(mesh.get("id"), str)
+                or len(mesh["id"]) > 2048 or "count" not in mesh
+                or _number(mesh["count"]) < 0 or mesh["count"] != int(mesh["count"])):
+            raise ValueError("Invalid mesh reference")
+    if not isinstance(snapshot.get("meshListTruncated", False), bool):
+        raise ValueError("Invalid mesh truncation flag")
     reviews = []
     for key, reason, action in (
         ("unanchored", "Potential physics cost", "Identify genuinely static decoration; keep moving assemblies, characters and physics mechanisms unchanged."),
@@ -46,23 +69,7 @@ def analyze_map(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def _rig_names(rig: dict[str, Any]) -> set[str]:
-    if rig.get("schema") != "rostation.rig.v1":
-        raise ValueError("Use Export selected rig JSON")
-    nodes = rig["nodes"]
-    if not isinstance(nodes, list) or not 2 <= len(nodes) <= 64:
-        raise ValueError("Expected 2-64 rig nodes")
-    seen = set()
-    for i, node in enumerate(nodes):
-        name, parent = node["name"], node["parent"]
-        if not isinstance(name, str) or not name or name in seen:
-            raise ValueError("Invalid or duplicate rig node")
-        if i == 0:
-            if name != "HumanoidRootPart" or parent != "":
-                raise ValueError("Expected HumanoidRootPart root")
-        elif parent not in seen:
-            raise ValueError("Parents must precede children")
-        seen.add(name)
-    return seen - {"HumanoidRootPart"}
+    return rig_names(rig)
 
 
 @mcp.tool()
@@ -75,25 +82,25 @@ def generate_animation(rig: dict[str, Any], name: str, key_poses: list[dict[str,
     Easing: smoothstep for intentional holds, linear for continuous timing.
     """
     allowed = _rig_names(rig)
-    if not isinstance(name, str) or not 1 <= len(name.encode("utf-8")) <= 80:
-        raise ValueError("Animation name must be 1-80 UTF-8 bytes")
-    if not 1 <= fps <= 60 or easing not in {"smoothstep", "linear"}:
+    text_field(name, 1, 80)
+    if (isinstance(fps, bool) or not isinstance(fps, int) or not 1 <= fps <= 60
+            or not isinstance(easing, str) or easing not in {"smoothstep", "linear"}
+            or not isinstance(loop, bool)):
         raise ValueError("Invalid sample rate or easing")
-    if not 2 <= len(key_poses) <= 240:
+    if not isinstance(key_poses, list) or not 2 <= len(key_poses) <= 240:
         raise ValueError("Provide 2-240 key poses")
     times, states = [], []
     state = {}
     for item in key_poses:
+        if not isinstance(item, dict) or "time" not in item or not isinstance(item.get("rotations"), dict):
+            raise ValueError("Every pose needs time and a rotations object")
         t = _number(item["time"])
-        if not 0 <= t <= 30 or (times and t <= times[-1]) or (not times and t != 0):
+        if not 0 <= t <= 30 or (times and t-times[-1] < 0.000001) or (not times and t != 0):
             raise ValueError("Start at zero with strictly increasing times, maximum 30 s")
         for joint, angles in item["rotations"].items():
-            if joint not in allowed or not isinstance(angles, list) or len(angles) != 3:
-                raise ValueError("Unknown joint or invalid rotation: " + joint)
-            value = [_number(x) for x in angles]
-            if any(abs(x) > 180 for x in value):
-                raise ValueError("Angles must be within +/-180 degrees")
-            state[joint] = value
+            if joint not in allowed:
+                raise ValueError("Unknown joint in pose")
+            state[joint] = vector(angles, 180)
         times.append(t)
         states.append(dict(state))
     active = sorted(state)
@@ -104,11 +111,7 @@ def generate_animation(rig: dict[str, Any], name: str, key_poses: list[dict[str,
     duration = times[-1]
     # Preserve authored key times, adding uniform samples within each interval.
     # Bound the output before building the frame list.
-    if math.ceil(duration * fps) + len(times) > 480:
-        raise ValueError("Reduce fps, duration or key pose count")
-    samples = sorted(set(times + [i/fps for i in range(1, math.ceil(duration*fps)) if i/fps < duration]))
-    if len(samples) > 240:
-        raise ValueError("Reduce fps or duration to fit 240 Studio frames")
+    samples = sample_times(times, duration, fps)
     frames = []
     segment = 0
     for t in samples:
@@ -181,6 +184,28 @@ def animation_review_checklist() -> list[str]:
             "Use smoothstep for deliberate settling, linear for continuous movement; avoid easing every tiny pose.",
             "Check loop seam, silhouette, speed, and transition to idle.",
             "Preview and revise on the target rig; no motion-capture or IK guarantee."]
+
+
+@mcp.tool()
+def simulate_world_scenario(snapshot: dict[str, Any],
+                            disabled_system_ids: list[str] | None = None) -> dict[str, Any]:
+    """Rehearse a system outage in exported world metadata. Makes no live edits."""
+    from scenario import simulate_scenario
+    return simulate_scenario(snapshot, disabled_system_ids)
+
+
+@mcp.tool()
+def analyze_world_resilience(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Rank single-system failures against exported player-journey requirements."""
+    from scenario import rank_single_failures
+    return rank_single_failures(snapshot)
+
+
+@mcp.tool()
+def rehearse_world_director(snapshot: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """Validate and rehearse a branching Director plan against the exported world."""
+    from director import rehearse_director
+    return rehearse_director(snapshot, plan)
 
 
 if __name__ == "__main__":

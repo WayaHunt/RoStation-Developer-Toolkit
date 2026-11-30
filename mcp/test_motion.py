@@ -1,5 +1,5 @@
 import unittest
-from motion import build_clip
+from motion import build_clip, number, rig_names, sample_times
 
 
 def keys(a=0,b=40,c=80):
@@ -50,6 +50,36 @@ class MotionTests(unittest.TestCase):
             {"time":0.30000000001,"rotation":[10,0,0]},
             {"time":1,"rotation":[0,0,0]}]},fps=10)
         self.assertTrue(all(b["time"]-a["time"]>=0.000001 for a,b in zip(out["frames"],out["frames"][1:])))
+
+    def test_malformed_keys_and_markers_are_validation_errors(self):
+        for bad in [None, {}, {"time": "bad"}, []]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build_clip({"Arm"}, "Test", 1, {"Arm": [bad, {"time": 1}]})
+        for bad in [None, {}, {"time": 0}, []]:
+            with self.subTest(marker=bad), self.assertRaises(ValueError):
+                build_clip({"Arm"}, "Test", 1, {"Arm": keys()}, markers=[bad])
+
+    def test_nonfinite_and_huge_numbers_rejected(self):
+        for bad in [True, float("nan"), float("inf"), 10**1000]:
+            with self.subTest(kind=type(bad).__name__), self.assertRaises(ValueError):
+                number(bad)
+
+    def test_frame_cap_includes_both_endpoints(self):
+        self.assertEqual(len(sample_times([0, 239/30], 239/30, 30)), 240)
+        with self.assertRaises(ValueError):
+            sample_times([0, 8], 8, 30)
+
+    def test_rig_rejects_duplicate_or_disconnected_nodes(self):
+        root = {"name": "HumanoidRootPart", "parent": ""}
+        for node in [{"name": "HumanoidRootPart", "parent": "HumanoidRootPart"},
+                     {"name": "Arm", "parent": "Missing"}, None]:
+            with self.subTest(node=node), self.assertRaises(ValueError):
+                rig_names({"schema": "rostation.rig.v1", "nodes": [root, node]})
+
+    def test_bad_enum_types_and_loop_rejected(self):
+        for kwargs in [{"loop": 1}, {"fps": True}, {"priority": []}, {"interpolation": []}]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                build_clip({"Arm"}, "Test", 1, {"Arm": keys()}, **kwargs)
 
 
 if __name__=="__main__":

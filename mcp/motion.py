@@ -7,9 +7,15 @@ PRIORITIES = {"Core", "Idle", "Movement", "Action", "Action2", "Action3", "Actio
 
 
 def number(x):
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
         raise ValueError("Expected a finite number")
-    return float(x)
+    try:
+        value = float(x)
+    except (OverflowError, ValueError):
+        raise ValueError("Expected a finite number") from None
+    if not math.isfinite(value):
+        raise ValueError("Expected a finite number")
+    return value
 
 
 def vector(x, limit):
@@ -22,9 +28,58 @@ def vector(x, limit):
 
 
 def text_field(x, lo, hi):
-    if not isinstance(x, str) or not lo <= len(x.encode("utf-8")) <= hi:
+    if not isinstance(x, str):
+        raise ValueError("Invalid text field length")
+    try:
+        length = len(x.encode("utf-8"))
+    except UnicodeError:
+        raise ValueError("Text must contain valid Unicode") from None
+    if not lo <= length <= hi or "\x00" in x:
         raise ValueError("Invalid text field length")
     return x
+
+
+def rig_names(rig):
+    """Validate the exported, ordered Motor6D tree without MCP dependencies."""
+    if not isinstance(rig, dict) or rig.get("schema") != "rostation.rig.v1":
+        raise ValueError("Use Export selected rig JSON")
+    nodes = rig.get("nodes")
+    if not isinstance(nodes, list) or not 2 <= len(nodes) <= 64:
+        raise ValueError("Expected 2-64 rig nodes")
+    seen = set()
+    for i, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            raise ValueError("Expected rig node objects")
+        name, parent = node.get("name"), node.get("parent")
+        text_field(name, 1, 100)
+        if not isinstance(parent, str) or name in seen:
+            raise ValueError("Invalid or duplicate rig node")
+        if i == 0:
+            if name != "HumanoidRootPart" or parent != "":
+                raise ValueError("Expected HumanoidRootPart root")
+        elif parent not in seen:
+            raise ValueError("Parents must precede children")
+        seen.add(name)
+    return seen - {"HumanoidRootPart"}
+
+
+def sample_times(authored, duration, fps):
+    """Retain exact authored times and avoid numerically duplicate samples."""
+    ordered = sorted(set(authored))
+    if any(b-a < 0.000001 for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("Distinct authored times are too close; align their timestamps")
+    if math.ceil(duration*fps) > 240:
+        raise ValueError("Reduce duration or FPS to fit 240 frames")
+    samples = set(ordered)
+    for i in range(1, math.ceil(duration*fps)):
+        t = i/fps
+        j = bisect.bisect_left(ordered, t)
+        if t < duration and not any(abs(ordered[k]-t) < 0.000001
+                                    for k in (j-1, j) if 0 <= k < len(ordered)):
+            samples.add(t)
+    if len(samples) > 240:
+        raise ValueError("Too many authored and sampled times; reduce FPS")
+    return sorted(samples)
 
 
 def _slope(left, right, h0, h1):
@@ -76,7 +131,8 @@ def build_clip(allowed, name, duration, tracks, markers=None, fps=30,
         raise ValueError("Duration must be 0.01-30 seconds")
     if isinstance(fps,bool) or not isinstance(fps,int) or not 1 <= fps <= 60:
         raise ValueError("FPS must be an integer from 1-60")
-    if not isinstance(loop,bool) or priority not in PRIORITIES or interpolation not in {"linear","smoothstep","cubic"}:
+    if (not isinstance(loop,bool) or not isinstance(priority,str) or priority not in PRIORITIES
+            or not isinstance(interpolation,str) or interpolation not in {"linear","smoothstep","cubic"}):
         raise ValueError("Invalid loop, priority or interpolation")
     if not isinstance(tracks,dict) or not tracks or len(tracks)>63:
         raise ValueError("Expected 1-63 joint tracks")
@@ -91,6 +147,8 @@ def build_clip(allowed, name, duration, tracks, markers=None, fps=30,
         times, rotations, offsets = [],[],[]
         rotation, offset = ZERO,ZERO
         for key in keys:
+            if not isinstance(key, dict) or "time" not in key:
+                raise ValueError("Every joint key must be an object with time")
             t = number(key["time"])
             if not 0<=t<=duration or (times and t-times[-1]<0.000001):
                 raise ValueError("Key times must increase by at least 1 microsecond")
@@ -116,6 +174,8 @@ def build_clip(allowed, name, duration, tracks, markers=None, fps=30,
     if not isinstance(markers,list) or len(markers)>128:
         raise ValueError("Expected at most 128 timeline markers")
     for marker in markers:
+        if not isinstance(marker, dict) or "time" not in marker or "name" not in marker:
+            raise ValueError("Every marker must have time and name")
         t = number(marker["time"])
         if not 0<=t<=duration:
             raise ValueError("Marker outside clip")
@@ -130,16 +190,7 @@ def build_clip(allowed, name, duration, tracks, markers=None, fps=30,
     authored = {0.0,duration,*event_map}
     for times,_,_ in compiled.values():
         authored.update(times)
-    ordered = sorted(authored)
-    if any(b-a<0.000001 for a,b in zip(ordered,ordered[1:])):
-        raise ValueError("Distinct authored times are too close; align their timestamps")
-    for t in list(samples-authored):
-        i = bisect.bisect_left(ordered,t)
-        if any(abs(ordered[j]-t)<0.000001 for j in (i-1,i) if 0<=j<len(ordered)):
-            samples.remove(t)
-    samples = sorted(samples)
-    if len(samples)>240:
-        raise ValueError("Too many authored and sampled times; reduce FPS")
+    samples = sample_times(authored, duration, fps)
     frames = []
     for t in samples:
         rotations, translations = {},{}
